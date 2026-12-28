@@ -2,6 +2,8 @@
 // It moves a highlight and clicks the site's own buttons. Ads and copy protection are left alone.
 (function () {
   'use strict';
+  // TizenBrew runs this in every frame, including ads.
+  if (window !== window.top || !/(^|\.)aryplus\.tv$/.test(location.hostname)) return;
   if (window.__aryRemote) return;
   window.__aryRemote = true;
 
