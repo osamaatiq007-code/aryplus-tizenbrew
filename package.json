@@ -1,6 +1,6 @@
 {
   "name": "aryplus-tizenbrew",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Unofficial TizenBrew module that adds TV remote control and a playback fix to the aryplus.tv website",
   "packageType": "mods",
   "appName": "ARY Plus Web",

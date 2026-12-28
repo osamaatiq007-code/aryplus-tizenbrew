@@ -26,6 +26,7 @@
     '.slide-dot,[href$="#top"],[disabled],input[type="hidden"]';
   var FOCUS = 'data-ary-remote-focus'; // An attribute, because the site rewrites class names.
   var current = null;
+  var ring = null;
   var lastPath = '';
   var userMoved = false; // Until the first press, the starting choice follows the page as it loads.
 
@@ -36,11 +37,13 @@
     if ($('#ary-remote-style')) return;
     var s = document.createElement('style');
     s.id = 'ary-remote-style';
-    // Smooth scrolling falls behind when a remote button is held down.
-    s.textContent = 'html,body{scroll-behavior:auto!important}[' + FOCUS + ']{outline:5px solid #b6ff00!important;outline-offset:3px!important;border-radius:8px}' +
-      '.slick-slide [' + FOCUS + '],.netflix-player[' + FOCUS + ']{outline-offset:-5px!important}' +
-      '.main-card__link[' + FOCUS + ']::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;z-index:9;' +
-      'border:5px solid #b6ff00;border-radius:8px;box-sizing:border-box;pointer-events:none}';
+    // Smooth scrolling falls behind when a remote button is held down. The site has thousands of blur effects
+    // and loading shimmers, which are too heavy for a TV.
+    s.textContent = 'html,body{scroll-behavior:auto!important}' +
+      '*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}' +
+      '[class*="shimmer"],[class*="shimmer"]::before,[class*="shimmer"]::after{animation:none!important}';
+    // Rows that are off the screen aren't laid out or painted until they come near.
+    s.textContent += '.card-style-slider{content-visibility:auto;contain-intrinsic-size:1px 400px}';
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -60,13 +63,23 @@
     return fullPlayer() || document;
   }
 
-  function candidates() {
-    return all(TARGETS, scope()).filter(function (el) {
-      if (el.matches(SKIP) || el.closest('.slick-cloned')) return false;
-      var outer = el.parentElement && el.parentElement.closest('a[href],button');
-      if (outer) return false;
-      return fitsPlayer(el) && isShown(el);
+  // Leaves out distant rows, because measuring them would make the TV lay them out.
+  function nearTargets() {
+    var far = all('.card-style-slider').filter(function (row) {
+      var r = row.getBoundingClientRect();
+      return r.bottom < -innerHeight || r.top > innerHeight * 2;
     });
+    return all(TARGETS, scope()).filter(function (el) {
+      var row = far.length && el.closest('.card-style-slider');
+      return !row || far.indexOf(row) === -1;
+    });
+  }
+
+  // Slow checks, so they run only on the few elements that are about to be chosen.
+  function canSelect(el) {
+    if (el.matches(SKIP) || el.closest('.slick-cloned')) return false;
+    if (el.parentElement && el.parentElement.closest('a[href],button')) return false;
+    return fitsPlayer(el) && isShown(el) && isOnTop(el);
   }
 
   // A player inside a page is one target that opens full screen. Its buttons are used there.
@@ -90,15 +103,41 @@
 
   // ---- Highlight ----
 
+  // The highlight is a box on top of the page, because the site clips anything drawn around its pictures.
+  function drawRing() {
+    if (!current || !document.documentElement.contains(current)) {
+      if (ring) ring.style.display = 'none';
+      return;
+    }
+    if (!ring) {
+      ring = document.createElement('div');
+      ring.id = 'ary-remote-ring';
+      ring.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483646;pointer-events:none;box-sizing:border-box;' +
+        'border:5px solid #b6ff00;border-radius:12px;box-shadow:0 0 0 2px #000';
+    }
+    // Only elements inside the full-screen element are visible in full screen.
+    var parent = document.fullscreenElement || document.documentElement;
+    if (ring.parentNode !== parent) parent.appendChild(ring);
+    var r = current.getBoundingClientRect();
+    var left = Math.max(2, r.left - 5), top = Math.max(2, r.top - 5);
+    ring.style.display = 'block';
+    ring.style.width = Math.min(innerWidth - 2, r.right + 5) - left + 'px';
+    ring.style.height = Math.min(innerHeight - 2, r.bottom + 5) - top + 'px';
+    ring.style.transform = 'translate(' + left + 'px,' + top + 'px)';
+    if (r.bottom < 0 || r.top > innerHeight) ring.style.display = 'none';
+  }
+
   function select(el) {
     if (current && current !== el) {
       current.removeAttribute(FOCUS);
       heroAutoplay(current, true);
     }
     current = el;
-    if (!el) return;
-    el.setAttribute(FOCUS, '');
-    heroAutoplay(el, false);
+    if (el) {
+      el.setAttribute(FOCUS, '');
+      heroAutoplay(el, false);
+    }
+    drawRing();
   }
 
   function scrollTo(el) {
@@ -116,9 +155,10 @@
   }
 
   function first() {
-    var list = candidates().filter(function (el) {
+    var list = nearTargets().filter(function (el) {
       var r = el.getBoundingClientRect();
-      return r.top >= 0 && (r.bottom <= innerHeight || el.matches('.netflix-player')) && r.left >= 0 && r.right <= innerWidth && isOnTop(el);
+      return r.width > 3 && r.top >= 0 && (r.bottom <= innerHeight || el.matches('.netflix-player')) &&
+        r.left >= 0 && r.right <= innerWidth && canSelect(el);
     });
     var by = function (sel) { return list.filter(function (el) { return el.matches(sel); })[0]; };
     return by('.play-pause-btn') || by('.netflix-player') || by('.swiper-slide-active a') || by('input') ||
@@ -188,9 +228,10 @@
     var c = current.getBoundingClientRect();
     var vertical = key === KEY.UP || key === KEY.DOWN;
     var scored = [];
-    candidates().forEach(function (el) {
+    nearTargets().forEach(function (el) {
       if (el === current) return;
       var r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) return;
       var mid = r.left + r.width / 2;
       if (mid < 0 || mid > innerWidth) return;
       var gapX = Math.max(0, r.left - c.right, c.left - r.right);
@@ -208,17 +249,26 @@
       scored.push({ el: el, score: score });
     });
     scored.sort(function (a, b) { return a.score - b.score; });
-    for (var i = 0; i < scored.length && i < 40; i++) if (isOnTop(scored[i].el)) return scored[i].el;
+    for (var i = 0; i < scored.length && i < 150; i++) if (canSelect(scored[i].el)) return scored[i].el;
     return null;
   }
 
-  function move(key) {
-    if (!currentIsUsable() || !isInView(current)) { select(first()); return; }
+  function inFooter(el) { return !!el.closest('footer,[class*="footer"]'); }
+
+  function move(key, isRetry) {
+    if (!currentIsUsable() || (!isRetry && !isInView(current))) { select(first()); return; }
     var horizontal = key === KEY.LEFT || key === KEY.RIGHT;
     var dir = key === KEY.RIGHT ? 1 : -1;
     if (horizontal && current.closest('.slick-slide')) { rowMove(current, dir); return; }
     var next = nearest(key);
     if (horizontal && hero(current) && !(next && hero(next) === hero(current))) { heroMove(hero(current), dir); return; }
+    // Long lists load more as the page scrolls, so give them a chance before going to the footer.
+    if (key === KEY.DOWN && next && !isRetry && inFooter(next) && !inFooter(current)) {
+      var from = current;
+      window.scrollBy(0, innerHeight / 2);
+      setTimeout(function () { if (current === from && currentIsUsable()) move(key, true); }, 700);
+      return;
+    }
     if (next) { select(next); scrollTo(next); }
     else if (key === KEY.UP) window.scrollTo(0, 0);
     else if (key === KEY.DOWN) window.scrollBy(0, innerHeight / 2);
@@ -326,7 +376,14 @@
 
   function activate() {
     if (!currentIsUsable()) { select(first()); return; }
-    if (current.matches('.netflix-player')) { press('.controls-row [aria-label="Fullscreen"]'); unmute(); return; }
+    if (current.matches('.netflix-player')) {
+      // The site has no full-screen button while an ad plays.
+      if (!press('.controls-row [aria-label="Fullscreen"]') && current.parentElement.requestFullscreen) {
+        current.parentElement.requestFullscreen();
+      }
+      unmute();
+      return;
+    }
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(current.tagName) && !/^(submit|button|checkbox|radio)$/.test(current.type)) {
       current.focus(); // Opens the TV's on-screen keyboard.
     } else if (current.click) current.click();
@@ -386,5 +443,7 @@
 
   window.addEventListener('keydown', onKey, true);
   setInterval(tick, 500);
+  setInterval(drawRing, 100); // Follows carousels and late-loading pictures.
+  window.addEventListener('scroll', drawRing, true);
   tick();
 })();
