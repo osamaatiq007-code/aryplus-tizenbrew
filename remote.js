@@ -1,3 +1,4 @@
+// Script version: 3 (raise it with every change: the TV app keeps whichever copy is newer)
 // Adds TV remote control to aryplus.tv and works around a playback bug the site has on TVs.
 // It moves a highlight and clicks the site's own buttons. Ads and copy protection are left alone.
 (function () {
