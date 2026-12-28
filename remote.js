@@ -360,7 +360,11 @@
     }
     if (/^\/(home\/?)?$/.test(location.pathname)) {
       if (scrollY > 50) { window.scrollTo(0, 0); select(first()); return; }
-      try { window.tizen.application.getCurrentApplication().exit(); } catch (e) { history.back(); }
+      try {
+        var app = window.tizen.application.getCurrentApplication();
+        // The standalone app stays ready in the background, so that it opens at once next time.
+        if (window.__aryKeepOpen) app.hide(); else app.exit();
+      } catch (e) { history.back(); }
       return;
     }
     history.back();
